@@ -356,6 +356,10 @@ pub(crate) struct BindgenContext {
     /// This needs to be an `std::HashMap` because the `cexpr` API requires it.
     parsed_macros: StdHashMap<Vec<u8>, cexpr::expr::EvalResult>,
 
+    /// A map with all the already parsed macro names that may be more complex
+    /// than a simple integer value.
+    complex_macros: HashMap<Cursor, Vec<u8>>,
+
     /// A map with all include locations.
     ///
     /// This is needed so that items are created in the order they are defined in.
@@ -587,6 +591,7 @@ If you encounter an error missing from this list, please file an issue or a PR!"
             semantic_parents: Default::default(),
             currently_parsed_types: vec![],
             parsed_macros: Default::default(),
+            complex_macros: Default::default(),
             replacements: Default::default(),
             collected_typerefs: false,
             in_codegen: false,
@@ -2123,6 +2128,28 @@ If you encounter an error missing from this list, please file an issue or a PR!"
         }
 
         self.fallback_tu.as_mut()
+    }
+
+    /// Have we parsed the complex macro named `macro_name` already?
+    pub(crate) fn complex_macro(&self, macro_cur: &Cursor) -> bool {
+        self.complex_macros.contains_key(macro_cur)
+    }
+
+    /// Get the currently parsed macros.
+    pub(crate) fn complex_macros(
+        &self,
+    ) -> &HashMap<Cursor, Vec<u8>> {
+        debug_assert!(!self.in_codegen_phase());
+        &self.complex_macros
+    }
+
+    /// Mark the macro named `macro_name` as parsed.
+    pub(crate) fn note_complex_macro(
+        &mut self,
+        id: Vec<u8>,
+        value: cexpr::expr::EvalResult,
+    ) {
+        self.parsed_macros.insert(id, value);
     }
 
     /// Have we parsed the macro named `macro_name` already?

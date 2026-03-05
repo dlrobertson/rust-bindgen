@@ -413,11 +413,30 @@ fn parse_macro_clang_fallback(
     // First child in all_exprs is the expression utilizing the given macro to be evaluated
     // Should  be ParenExpr
     let paren = paren_exprs.first()?;
+    warn!("children={root_children:?} func={main_func:?}");
 
     Some((
         cursor.spelling().into_bytes(),
         cexpr::expr::EvalResult::Int(Wrapping(paren.evaluate()?.as_int()?)),
     ))
+}
+
+fn parse_function_like_macro(
+    ctx: &mut BindgenContext,
+    ident: Vec<u8>,
+    args: Vec<Vec<u8>>,
+    iter: clang::ClangTokenIterator<'_>,
+) {
+    print!("ident={}(", str::from_utf8(&ident).unwrap());
+    for (i, arg) in args.iter().enumerate() {
+        if i + 1 < args.len() {
+            print!("{}, ", str::from_utf8(&arg).unwrap());
+        } else {
+            print!("{}", str::from_utf8(&arg).unwrap());
+        }
+    }
+    println!(")");
+
 }
 
 /// Try and parse a macro using all the macros parsed until now.
@@ -429,6 +448,63 @@ fn parse_macro(
 
     let mut cexpr_tokens = cursor.cexpr_tokens();
 
+    warn!("cur-spelling: {:?}", cursor.spelling());
+    let mut macro_tokens = cursor.tokens();
+    let mut macro_tokens_iter = macro_tokens.iter();
+    let ident_cursor = macro_tokens_iter.next()?;
+    if ident_cursor.kind != clang_sys::CXToken_Identifier {
+        return None;
+    }
+
+    let mut function_like = false;
+    let mut next_token = macro_tokens_iter.next()?;
+    let mut args = Vec::new();
+    if next_token.kind == clang_sys::CXToken_Punctuation && next_token.spelling() == [b'('] {
+        function_like = true;
+        next_token = macro_tokens_iter.next()?;
+        let mut ready_for_next_arg = true;
+        while next_token.spelling() != [b')'] {
+            println!("{:?} {}", next_token.kind, str::from_utf8(next_token.spelling()).unwrap());
+            if next_token.kind == clang_sys::CXToken_Identifier && ready_for_next_arg == true {
+                args.push(next_token.spelling().to_vec());
+                ready_for_next_arg = false;
+            } else if next_token.kind == clang_sys::CXToken_Punctuation {
+                println!("Punct");
+                if next_token.spelling() == [b','] && ready_for_next_arg == false {
+                    ready_for_next_arg = true;
+                } else {
+                    break;
+                }
+            } else {
+                println!("Other");
+                function_like = false;
+                break;
+            }
+            next_token = macro_tokens_iter.next()?;
+            println!("{:?} {}", next_token.kind, str::from_utf8(next_token.spelling()).unwrap());
+        }
+    }
+
+    parse_function_like_macro(ctx, ident_cursor.spelling().to_vec(), args, macro_tokens_iter);
+    //if let Ok(character) = str::from_utf8(cur.spelling()) {
+    //    println!("\t{} kind={} {}", character, cur.kind, cur.kind == clang_sys::CXToken_Punctuation);
+    //}
+    //match cur.kind {
+    //    clang_sys::CXToken_Punctuation => {
+    //        println!("Punctuation!");
+    //    }
+    //    clang_sys::CXToken_Literal => {
+    //        println!("Literal!");
+    //    }
+    //    clang_sys::CXToken_Identifier => {
+    //        println!("Identifier!");
+    //    }
+    //    clang_sys::CXToken_Keyword => {
+    //        println!("Keyword!");
+    //    }
+    //    _ => (),
+    //}
+
     for callbacks in &ctx.options().parse_callbacks {
         callbacks.modify_macro(&cursor.spelling(), &mut cexpr_tokens);
     }
@@ -436,7 +512,10 @@ fn parse_macro(
     let parser = expr::IdentifierParser::new(ctx.parsed_macros());
 
     match parser.macro_definition(&cexpr_tokens) {
-        Ok((_, (id, val))) => Some((id.into(), val)),
+        Ok((_, (id, val))) => {
+            warn!("Parsed the macro definition");
+            Some((id.into(), val))
+        },
         _ => parse_macro_clang_fallback(ctx, cursor),
     }
 }
